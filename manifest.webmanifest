@@ -1,0 +1,17 @@
+{
+  "name": "Splitjaw",
+  "short_name": "Splitjaw",
+  "description": "VR horror. Move with your arms, fight, run.",
+  "id": "./",
+  "start_url": "./?app=vr",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b0507",
+  "theme_color": "#1b0b0d",
+  "categories": ["games"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

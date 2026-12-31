@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.splitjaw.vr",
+      "sha256_cert_fingerprints": ["33:44:95:E6:94:D7:41:7B:DA:41:D5:5F:28:77:29:78:ED:32:C6:ED:BD:B5:93:9D:A8:E4:62:34:C1:E6:ED:E5"]
+    }
+  }
+]

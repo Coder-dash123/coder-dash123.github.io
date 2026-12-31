@@ -1,0 +1,127 @@
+name: Splitjaw VR
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: splitjaw-vr
+  cancel-in-progress: true
+
+jobs:
+  site:
+    name: Put the game online
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.out.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Collect the website
+        run: |
+          mkdir -p site/.well-known
+          cp index.html manifest.webmanifest icon-192.png icon-512.png icon-maskable-512.png site/
+          cp assetlinks.json site/.well-known/assetlinks.json
+          touch site/.nojekyll
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+          include-hidden-files: true
+      - id: out
+        uses: actions/deploy-pages@v5
+
+  app:
+    name: Build the headset app
+    needs: site
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      KEY_PASS: ${{ secrets.KEY_PASS }}
+      VERSION: ${{ github.run_number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the setup
+        run: |
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          REPO="${GITHUB_REPOSITORY#*/}"; REPO="${REPO,,}"
+          if [ "$REPO" != "$OWNER.github.io" ]; then
+            echo "::error::The repository must be named exactly $OWNER.github.io, or the headset refuses to open the app in VR. The game link still works: https://$OWNER.github.io/$REPO/"
+            exit 1
+          fi
+          if [ -z "$KEY_PASS" ]; then
+            echo "::error::The secret KEY_PASS is missing. Add it in Settings, Secrets and variables, Actions, New repository secret."
+            exit 1
+          fi
+          echo "SITE_URL=https://$OWNER.github.io/" >> "$GITHUB_ENV"
+
+      - name: Check that the game site vouches for the app
+        run: |
+          WANT=$(jq -r '.[0].target.sha256_cert_fingerprints[0]' assetlinks.json)
+          for i in $(seq 1 30); do
+            GOT=$(curl -fsS "${SITE_URL}.well-known/assetlinks.json" | jq -r '.[0].target.sha256_cert_fingerprints[0]' || true)
+            [ "$GOT" = "$WANT" ] && echo "The site is ready" && exit 0
+            sleep 10
+          done
+          echo "::error::${SITE_URL}.well-known/assetlinks.json is not online yet. Wait a few minutes and run this again."
+          exit 1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Make the Android project
+        run: |
+          npm install --no-audit --no-fund
+          node make-app.mjs
+
+      - name: Build
+        working-directory: android-vr
+        run: |
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;35.0.0" > /dev/null
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Sign
+        run: |
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/zipalign" -p -f 4 android-vr/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          "$BT/apksigner" sign --ks splitjaw-key.p12 --ks-type PKCS12 --ks-key-alias splitjaw --ks-pass env:KEY_PASS --out Splitjaw-VR.apk aligned.apk
+          "$BT/apksigner" verify --print-certs Splitjaw-VR.apk | tee certs.txt
+          WANT=$(jq -r '.[0].target.sha256_cert_fingerprints[0]' assetlinks.json | tr -d ':' | tr 'A-F' 'a-f')
+          grep -q "$WANT" certs.txt || { echo "::error::The app was signed with the wrong key."; exit 1; }
+
+      - name: Check that it is a VR app
+        run: |
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/aapt2" dump xmltree --file AndroidManifest.xml Splitjaw-VR.apk > manifest.txt
+          grep -q "com.oculus.intent.category.VR" manifest.txt
+          grep -q "horizonos.pwa.APP_MODE" manifest.txt
+          ! grep -q "com.oculus.intent.category.2D" manifest.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Splitjaw-VR-apk
+          path: Splitjaw-VR.apk
+          if-no-files-found: error
+
+      - name: Put the app under Releases
+        run: |
+          gh release view vr > /dev/null 2>&1 || gh release create vr --title "Splitjaw VR" --notes "The headset app. It opens straight in VR."
+          gh release upload vr Splitjaw-VR.apk --clobber
